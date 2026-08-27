@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#07111f"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Manager FC V5</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#07111f;color:#eef2ff;font-family:Arial,sans-serif}
+header{background:linear-gradient(135deg,#173b2b,#123b68);padding:18px;text-align:center}
+h1,h2,h3{margin-top:0}.wrap{max-width:1200px;margin:auto;padding:16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px}
+.card,.panel{background:#101a2b;border:1px solid #263650;border-radius:14px;padding:15px;margin-bottom:12px}.stat{font-size:21px;font-weight:bold}.muted{color:#aebbd0;font-size:13px}
+button{border:0;border-radius:9px;padding:10px 13px;background:#2563eb;color:white;font-weight:bold;cursor:pointer;margin:3px}button:disabled{opacity:.45;cursor:not-allowed}
+.notice{padding:13px;border-radius:12px;background:#243247;border:1px solid #40516b;margin-bottom:12px}.alert{background:#6b241f;border-color:#ef4444}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px;border-bottom:1px solid #263650;text-align:left}
+.log{max-height:240px;overflow:auto}.line{padding:7px;border-bottom:1px solid #263650}.tag{display:inline-block;padding:3px 7px;border-radius:20px;background:#263650;font-size:12px;margin:2px}
+.modal{position:fixed;inset:0;background:#000c;display:flex;align-items:center;justify-content:center;padding:18px;z-index:50}.hidden{display:none}
+.box{background:#101a2b;border:1px solid #53647f;border-radius:18px;padding:22px;max-width:760px;width:100%;max-height:90vh;overflow:auto}
+.big{font-size:20px;font-weight:bold}.matchday{font-weight:bold}.good{color:#86efac}.bad{color:#fca5a5}
+</style></head>
+<body>
+<header><h1>⚽ MANAGER FC</h1><div id="date"></div></header>
+<main class="wrap">
+<div id="notice"></div><div class="grid" id="stats"></div>
+<section class="panel"><h2>🎮 Central do Manager</h2>
+<button onclick="showSquad()">👥 Elenco</button><button onclick="showMarket()">🛒 Mercado</button><button onclick="showCalendar()">📅 Calendário</button><button onclick="showTable()">🏆 Brasileirão</button>
+<button onclick="openDecision(false)">🔔 Decisões</button><button id="playBtn" onclick="playMatch()">⚽ Jogar partida</button><button id="advanceBtn" onclick="advanceDay()">⏭️ Avançar dia</button><button onclick="toggleAuto()" id="autoBtn">⏱️ Automático: ON</button>
+<p class="muted">O calendário avança automaticamente a cada 30 segundos. Eventos surgem durante o mês e o jogo trava nos dias de decisão obrigatória.</p></section>
+<section class="panel"><h2>📰 Notícias do clube</h2><div class="log" id="log"></div></section><div id="content"></div>
+</main><div id="modal" class="modal hidden"><div class="box" id="box"></div></div>
+<script>
+const CLUBE="Manager FC";
+const clubs=["Manager FC","Flamengo","Palmeiras","São Paulo","Corinthians","Santos","Vasco","Fluminense","Botafogo","Grêmio","Internacional","Cruzeiro","Atlético-MG","Bahia","Fortaleza","Athletico-PR","Bragantino","Ceará","Sport","Mirassol"];
+const months=["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
+const positions=["Goleiro","Zagueiro","Lateral","Volante","Meia","Ponta","Atacante"];
+const firstNames=["João Victor","Rafael Santos","Caio Martins","André Lima","Gabriel Rocha","Matheus Oliveira","Felipe Alves","Pedro Henrique","Lucas Andrade","Bruno Costa","Diego Martins","Thiago Souza","Arthur Lima","Gustavo Rocha","Enzo Silva","Henrique Alves","Murilo Costa","Daniel Santos","Vitor Hugo","Leonardo Lima","Samuel Rocha","Eduardo Martins"];
+const marketNames=["Carlos Mendes","Igor Silva","Marcos Paulo","Renan Costa","Vinícius Alves","Leandro Souza","Fábio Rocha","Bruno Martins","Ruan Lima","Otávio Santos","Matheus Braga","Davi Ferreira"];
+function money(n){return "R$ "+Math.round(n).toLocaleString("pt-BR")}
+function clamp(n){return Math.max(0,Math.min(100,n))}
+function windowsOpen(){return [1,2,7,8,9].includes(s.month)}
+function buildCalendar(){
+ let days=[], d=3;
+ for(let i=0;i<38;i++){days.push(d); d+=8+Math.floor(Math.random()*3)}
+ // compress into 12 months while preserving gaps
+ let result=[], m=1, prev=0;
+ for(let i=0;i<38;i++){
+   if(i>0 && (days[i]>30 || (38-i)<=((12-m)*3))) {m++; days[i]=3+Math.floor(Math.random()*4)}
+   while(days[i]>30){m++;days[i]-=30}
+   if(m>12)m=12;
+   if(result.length && result[result.length-1].month===m && days[i]-result[result.length-1].day<4) days[i]=result[result.length-1].day+5;
+   if(days[i]>30){m++;days[i]=4}
+   result.push({round:i+1,month:m,day:days[i]});
+ }
+ // robust rebalance: exactly 38, 3-4/month mostly, no consecutive
+ let counts=Array(12).fill(3); for(let i=0;i<2;i++)counts[5+i]=4;
+ result=[]; let round=1;
+ for(let mo=1;mo<=12;mo++){
+   let c=counts[mo-1], slots=c===4?[3,10,18,26]:[5,15,25];
+   slots.forEach(day=>result.push({round:round++,month:mo,day}));
+ }
+ return result.slice(0,38);
+}
+function randomEventDays(){
+ let arr=[]; while(arr.length<10){let d=2+Math.floor(Math.random()*28);if(!arr.includes(d))arr.push(d)}return arr.sort((a,b)=>a-b)
+}
+function makePlayers(){
+ return firstNames.map((nome,i)=>({nome,idade:19+(i*7)%16,posicao:positions[i%7],nivel:72+(i*3)%18,valor:7000000+i*1700000,salario:450000+(i%8)*180000,clube:CLUBE}));
+}
+function makeMarket(){
+ return marketNames.map((nome,i)=>({nome,idade:18+(i*5)%17,posicao:positions[(i+2)%7],nivel:70+(i*4)%19,valor:6000000+i*2400000,salario:400000+(i%7)*220000,clube:clubs[1+(i*3)%19]}));
+}
+function fresh(){return {day:1,month:1,matches:0,wins:0,draws:0,losses:0,gf:0,ga:0,balance:80000000,wage:15000000,moral:65,performance:60,fans:60,reputation:50,auto:true,finished:false,decisions:0,monthlyDecisions:0,lastDecisionDay:0,calendar:buildCalendar(),eventDays:randomEventDays(),eventsDone:[],logs:["Bem-vindo ao Manager FC!"],squad:makePlayers(),market:makeMarket(),standings:null};}
+let s=JSON.parse(sessionStorage.getItem("managerFCV5")||"null")||fresh();
+let pending=null, mandatory=false;
+function save(){sessionStorage.setItem("managerFCV5",JSON.stringify(s))}
+function log(t){s.logs.unshift(`${months[s.month-1]} • Dia ${s.day}: ${t}`);s.logs=s.logs.slice(0,60);save();render()}
+function currentMatch(){return s.calendar.find(x=>x.month===s.month&&x.day===s.day&&x.round===s.matches+1)}
+function phase(){
+ let played=s.matches, rate=played?(s.wins*3+s.draws)/(played*3):0.5;
+ if(s.balance<0)return "financial";
+ if(played>=5&&rate>=0.68)return "good";
+ if(played>=5&&rate<=0.35)return "bad";
+ return "normal";
+}
+function render(){
+ let match=currentMatch(), blocked=s.day%3===0&&s.lastDecisionDay!==s.day&&!s.finished;
+ document.getElementById("date").textContent=`${months[s.month-1]} • Dia ${s.day} • ${s.matches}/38 rodadas${match?" • ⚽ DIA DE JOGO":""}`;
+ document.getElementById("stats").innerHTML=[["💰 Saldo",money(s.balance)],["💵 Folha",money(s.wage)],["❤️ Moral",s.moral+"/100"],["📈 Desempenho",s.performance+"/100"],["🏟️ Torcida",s.fans+"/100"],["⭐ Reputação",s.reputation+"/100"],["🏆 Campanha",`${s.wins}V ${s.draws}E ${s.losses}D`],["⚽ SG",s.gf-s.ga]].map(x=>`<div class="card"><div class="muted">${x[0]}</div><div class="stat">${x[1]}</div></div>`).join("");
+ let msg=match?`⚽ <b>Rodada ${match.round}</b>: hoje é dia de jogo!`: `📌 Próxima partida: ${nextMatchText()}`;
+ if(blocked)msg=`🚨 <b>DECISÃO OBRIGATÓRIA!</b> O calendário está pausado até você resolver a situação.`;
+ document.getElementById("notice").innerHTML=`<div class="notice ${blocked?"alert":""}">${msg}</div>`;
+ document.getElementById("advanceBtn").disabled=blocked||!!match||s.finished;
+ document.getElementById("playBtn").disabled=!match||s.finished;
+ document.getElementById("autoBtn").textContent=`⏱️ Automático: ${s.auto?"ON":"OFF"}`;
+ document.getElementById("log").innerHTML=s.logs.map(x=>`<div class="line">${x}</div>`).join("");
+}
+function nextMatchText(){let x=s.calendar.find(x=>x.round===s.matches+1);return x?`${months[x.month-1]} dia ${x.day} (Rodada ${x.round})`:"temporada encerrada"}
+function showSquad(){document.getElementById("content").innerHTML=`<section class="panel"><h2>👥 Elenco (${s.squad.length} jogadores)</h2><table><tr><th>Jogador</th><th>Idade</th><th>Posição</th><th>Nível</th><th>Valor</th><th>Salário</th></tr>${s.squad.map(p=>`<tr><td>${p.nome}</td><td>${p.idade}</td><td>${p.posicao}</td><td>${p.nivel}</td><td>${money(p.valor)}</td><td>${money(p.salario)}</td></tr>`).join("")}</table></section>`}
+function showMarket(){
+ let open=windowsOpen();
+ document.getElementById("content").innerHTML=`<section class="panel"><h2>🛒 Mercado de Transferências</h2><p class="${open?"good":"bad"}">${open?"🟢 Janela aberta":"🔴 Janela fechada"} — janeiro, fevereiro, julho, agosto e setembro.</p><table><tr><th>Jogador</th><th>Idade</th><th>Posição</th><th>Clube atual</th><th>Nível</th><th>Valor</th><th></th></tr>${s.market.map((p,i)=>`<tr><td>${p.nome}</td><td>${p.idade}</td><td>${p.posicao}</td><td>${p.clube}</td><td>${p.nivel}</td><td>${money(p.valor)}</td><td><button ${!open?"disabled":""} onclick="buy(${i})">Contratar</button></td></tr>`).join("")}</table></section>`}
+function buy(i){let p=s.market[i];if(!windowsOpen())return;if(s.balance<p.valor){alert("Dinheiro insuficiente.");return}if(!confirm(`Contratar ${p.nome} por ${money(p.valor)}?`))return;s.balance-=p.valor;s.wage+=p.salario;p.clube=CLUBE;s.squad.push(p);s.market.splice(i,1);s.performance=clamp(s.performance+Math.max(1,Math.floor((p.nivel-70)/3)));log(`${p.nome} foi contratado vindo do ${p.clube}.`);showMarket()}
+function showCalendar(){let rows=s.calendar.map(x=>`<tr class="${x.round===s.matches+1?"matchday":""}"><td>${x.round}</td><td>${months[x.month-1]}</td><td>${x.day}</td></tr>`).join("");document.getElementById("content").innerHTML=`<section class="panel"><h2>📅 Calendário da temporada</h2><p class="muted">38 jogos distribuídos, sem partidas em dias consecutivos.</p><table><tr><th>Rodada</th><th>Mês</th><th>Dia</th></tr>${rows}</table></section>`}
+function showTable(){
+ let rows=clubs.map(c=>({c,p:0,j:0,v:0,e:0,d:0,sg:0}));
+ let me=rows.find(x=>x.c===CLUBE);
+ me.p=s.wins*3+s.draws; me.j=s.matches; me.v=s.wins; me.e=s.draws; me.d=s.losses; me.sg=s.gf-s.ga;
+ // Os adversários não recebem pontos antes de suas rodadas. Para manter uma
+ // classificação dinâmica, seus resultados são simulados apenas até a rodada atual.
+ for(let r=0;r<s.matches;r++){
+   rows.filter(x=>x.c!==CLUBE).forEach(x=>{
+     let q=Math.random(); x.j++;
+     if(q<.35){x.v++;x.p+=3;x.sg+=Math.floor(Math.random()*4)+1}
+     else if(q<.65){x.e++;x.p++; }
+     else{x.d++;x.sg-=Math.floor(Math.random()*4)+1}
+   });
+ }
+ rows.sort((x,y)=>y.p-x.p||y.sg-x.sg||y.v-x.v);
+ document.getElementById("content").innerHTML=`<section class="panel"><h2>🏆 Brasileirão</h2>
+ <p class="muted">20 clubes • todos começaram a temporada zerados.</p>
+ <table><tr><th>#</th><th>Clube</th><th>P</th><th>J</th><th>V</th><th>E</th><th>D</th><th>SG</th></tr>
+ ${rows.map((x,i)=>`<tr class="${x.c===CLUBE?"matchday":""}"><td>${i+1}</td><td>${x.c}</td><td>${x.p}</td><td>${x.j}</td><td>${x.v}</td><td>${x.e}</td><td>${x.d}</td><td>${x.sg>=0?"+":""}${x.sg}</td></tr>`).join("")}
+ </table></section>`;
+}
+function eventPool(){
+ const common=[
+  {title:"🏟️ Reforma do estádio",text:"A diretoria precisa decidir o futuro do estádio.",
+   choices:[
+    ["🟢 Fazer reforma completa",{balance:-30000000,fans:12,reputation:8},"O estádio ficou moderno e a torcida aprovou."],
+    ["🟡 Reformar apenas setores prioritários",{balance:-10000000,fans:5,reputation:3},"Uma reforma equilibrada foi concluída."],
+    ["🔴 Adiar a reforma",{balance:3000000,fans:-5,reputation:-2},"O clube economizou, mas a torcida reclamou."]
+   ]},
+  {title:"🌱 Categorias de base",text:"A diretoria quer decidir quanto investir na formação.",
+   choices:[
+    ["🟢 Investir pesado",{balance:-10000000,performance:7,reputation:6},"A base recebeu um grande investimento."],
+    ["🟡 Investir moderadamente",{balance:-4000000,performance:3,reputation:2},"A base recebeu melhorias suficientes."],
+    ["🔴 Não investir agora",{balance:2000000,reputation:-4},"O clube economizou, mas perdeu uma oportunidade."]
+   ]},
+  {title:"💼 Novo patrocinador",text:"Uma empresa apresentou uma proposta comercial.",
+   choices:[
+    ["🟢 Exigir e conseguir contrato premium",{balance:18000000,reputation:3},"O clube conseguiu uma excelente receita."],
+    ["🟡 Aceitar contrato padrão",{balance:9000000,reputation:1},"O contrato trouxe receita segura."],
+    ["🔴 Recusar a proposta",{balance:-1000000,reputation:-2},"O clube perdeu uma oportunidade de receita."]
+   ]}
+ ];
+ const ph=phase();
+ if(ph==="good") common.push(
+  {title:"🏆 Expectativa pelo título",text:"O Manager FC vive uma grande fase e a diretoria quer uma definição de objetivos.",
+   choices:[
+    ["🟢 Prometer brigar pelo título",{moral:7,performance:3,reputation:4},"A promessa empolgou elenco e torcida."],
+    ["🟡 Manter os objetivos atuais",{moral:2,reputation:1},"O clube manteve os pés no chão."],
+    ["🔴 Reduzir as expectativas",{moral:-5,fans:-4,reputation:-3},"A torcida ficou decepcionada."]
+   ]},
+  {title:"💰 Valorização de destaque",text:"Um dos principais jogadores pede reconhecimento salarial.",
+   choices:[
+    ["🟢 Dar grande aumento",{balance:-2000000,wage:700000,moral:8},"O jogador ficou muito satisfeito."],
+    ["🟡 Dar aumento moderado",{balance:-500000,wage:300000,moral:3},"O jogador aceitou a renovação."],
+    ["🔴 Recusar o aumento",{moral:-7,reputation:-1},"O jogador ficou insatisfeito."]
+   ]}
+ );
+ if(ph==="bad") common.push(
+  {title:"😠 Cobrança da torcida",text:"Os resultados ruins aumentaram a pressão sobre o clube.",
+   choices:[
+    ["🟢 Fazer investimento emergencial",{balance:-6000000,performance:7,moral:6,fans:4},"A reação do clube animou a torcida."],
+    ["🟡 Reunir elenco e torcida",{moral:4,fans:1,reputation:1},"A conversa reduziu parte da tensão."],
+    ["🔴 Ignorar as cobranças",{moral:-8,fans:-6,reputation:-4},"A crise aumentou."]
+   ]},
+  {title:"🚨 Crise no vestiário",text:"Jogadores estão preocupados com a sequência de resultados.",
+   choices:[
+    ["🟢 Contratar apoio psicológico",{balance:-2000000,moral:8,performance:3},"O ambiente melhorou bastante."],
+    ["🟡 Fazer uma reunião com o elenco",{moral:3,performance:1},"O grupo voltou a conversar."],
+    ["🔴 Punir os jogadores",{moral:-6,performance:-2},"A punição aumentou a tensão."]
+   ]}
+ );
+ if(ph==="financial") common.push(
+  {title:"💸 Caixa do clube",text:"As finanças do Manager FC estão apertadas.",
+   choices:[
+    ["🟢 Vender ativos comerciais",{balance:12000000,reputation:-2},"O caixa foi reforçado rapidamente."],
+    ["🟡 Cortar gastos administrativos",{balance:5000000,reputation:-1},"O clube ganhou fôlego financeiro."],
+    ["🔴 Manter os gastos atuais",{balance:-3000000,reputation:-2},"A situação financeira piorou."]
+   ]}
+ );
+ if(windowsOpen() && s.squad.length) common.push({
+  title:"🤝 Interesse em jogador",text:"Um clube demonstrou interesse em contratar um jogador do Manager FC.",
+  choices:[
+   ["🟢 Negociar uma venda vantajosa",{moral:-1,reputation:2},"Você decidiu ouvir uma proposta e abriu uma negociação.",transfer:true],
+   ["🟡 Manter o jogador",{moral:2,performance:2},"O jogador permanece no elenco."],
+   ["🔴 Recusar imediatamente",{reputation:-1},"A proposta foi recusada sem negociação."]
+  ]
+ });
+ return common;
+}
+function openDecision(force){
+ if(s.finished)return;
+ mandatory=!!force;
+ const pool=eventPool();
+ pending=pool[Math.floor(Math.random()*pool.length)];
+ const choices=pending.choices;
+ openModal(`<h2>${mandatory?"🚨 DECISÃO OBRIGATÓRIA":"🔔 NOVA DECISÃO"}</h2><h3>${pending.title}</h3><p>${pending.text}</p>
+ <div><button onclick="chooseDecision(0)">${choices[0][0]}</button>
+ <button onclick="chooseDecision(1)">${choices[1][0]}</button>
+ <button onclick="chooseDecision(2)">${choices[2][0]}</button></div>
+ <p class="muted">As três escolhas têm consequências diferentes: uma boa, uma neutra e uma ruim.</p>`);
+}
+function chooseDecision(i){
+ const choice=pending.choices[i];
+ if(choice[3]&&choice[3].transfer){ transferOffer(); return; }
+ applyEffects(choice[1]);
+ const result=choice[2];
+ s.decisions++;s.monthlyDecisions++;s.lastDecisionDay=s.day;
+ mandatory=false;closeModal(true);
+ log(`Decisão: ${pending.title} — ${choice[0].replace(/^.. /,"")}. ${result}`);
+ pending=null;
+}
+function applyEffects(e){
+ for(const [k,v] of Object.entries(e)){if(k in s)s[k]+=v;}
+ s.moral=clamp(s.moral);s.performance=clamp(s.performance);s.fans=clamp(s.fans);s.reputation=clamp(s.reputation);
+ save();render();
+}
+function transferOffer(){
+ let p=s.squad[Math.floor(Math.random()*s.squad.length)], interested=clubs.filter(c=>c!==CLUBE)[Math.floor(Math.random()*19)], offer=Math.round(p.valor*(0.75+Math.random()*0.2)/1000000)*1000000;
+ openModal(`<h2>🤝 Proposta de transferência</h2><p><b>${interested}</b> quer contratar <b>${p.nome}</b>.</p><p>Oferta inicial: <span class="big">${money(offer)}</span></p><button onclick="acceptOffer('${p.nome}',${offer})">Aceitar</button><button onclick="negotiate('${p.nome}','${interested}',${offer})">Negociar</button><button onclick="closeModal(true)">Recusar</button>`);
+}
+function acceptOffer(name,offer){let i=s.squad.findIndex(p=>p.nome===name);if(i<0)return;s.balance+=offer;s.wage-=s.squad[i].salario;s.performance=clamp(s.performance-2);s.squad.splice(i,1);closeModal(true);log(`${name} foi vendido por ${money(offer)}.`)}
+function negotiate(name,club,offer){
+ let player=s.squad.find(p=>p.nome===name), requested=Math.round(player.valor*1.18/1000000)*1000000;
+ openModal(`<h2>💬 Negociação com ${club}</h2><p>Você pediu <b>${money(requested)}</b> por ${name}.</p><button onclick="clubResponse('${name}','${club}',${offer},${requested})">Enviar exigência</button>`);
+}
+function clubResponse(name,club,offer,requested){
+ let accept=Math.random()<0.48, counter=accept?requested:Math.round((offer+(requested-offer)*0.55)/1000000)*1000000;
+ if(accept)openModal(`<h2>🤝 ${club} aceitou!</h2><p>${club} aceitou pagar <b>${money(requested)}</b> por ${name}.</p><button onclick="acceptOffer('${name}',${requested})">Concluir venda</button><button onclick="closeModal(true)">Cancelar</button>`);
+ else openModal(`<h2>📨 Nova proposta do ${club}</h2><p>${club} não aceitou o valor pedido, mas aumentou a oferta para:</p><p class="big">${money(counter)}</p><button onclick="acceptOffer('${name}',${counter})">Aceitar proposta</button><button onclick="negotiate('${name}','${club}',${counter})">Negociar novamente</button><button onclick="closeModal(true)">Encerrar negociação</button>`);
+}
+function playMatch(){
+ let opp=clubs[1+Math.floor(Math.random()*19)], strength=s.performance+s.moral*.4+(Math.random()*40-20), rival=45+Math.random()*50,gf,ga;
+ if(strength>rival+12){gf=2+Math.floor(Math.random()*3);ga=Math.floor(Math.random()*2);s.wins++;s.balance+=2000000;s.moral+=5;s.performance+=2}
+ else if(strength>=rival-8){gf=Math.floor(Math.random()*3);ga=gf;s.draws++;s.balance+=800000;s.moral+=1}
+ else{gf=Math.floor(Math.random()*2);ga=2+Math.floor(Math.random()*3);s.losses++;s.moral-=6;s.performance-=2}
+ s.gf+=gf;s.ga+=ga;s.matches++;s.moral=clamp(s.moral);s.performance=clamp(s.performance);
+ log(`Rodada ${s.matches}: Manager FC ${gf} x ${ga} ${opp} — ${gf>ga?"vitória":gf===ga?"empate":"derrota"}.`);
+ if(s.matches>=38)finish();
+}
+function advanceDay(){
+ if(s.finished)return;
+ if(s.day%3===0&&s.lastDecisionDay!==s.day){openDecision(true);return}
+ let eventKey=s.month+"-"+s.day;
+ if(s.eventDays.includes(s.day)&&!s.eventsDone.includes(eventKey)){s.eventsDone.push(eventKey);openDecision(false)}
+ s.day++;
+ if(s.day>30)endMonth();else{save();render()}
+}
+function endMonth(){
+ s.balance-=s.wage;s.balance+=4000000+s.fans*100000+s.reputation*50000;s.day=1;s.monthlyDecisions=0;s.lastDecisionDay=0;s.eventDays=randomEventDays();
+ if(s.month<12){s.month++;log("Mês encerrado. Receitas e folha salarial atualizadas.")}
+ else if(s.matches<38){s.month=1;log("Novo ano iniciado para completar as rodadas restantes.")} else finish();
+}
+function toggleAuto(){s.auto=!s.auto;save();render()}
+setInterval(()=>{if(s.auto&&!s.finished){let blocked=s.day%3===0&&s.lastDecisionDay!==s.day;if(!blocked&&!currentMatch())advanceDay();else if(blocked)openDecision(true)}},30000);
+function finish(){
+ s.finished=true;s.auto=false;let pts=s.wins*3+s.draws, position=Math.max(1,Math.min(20,21-Math.floor(pts/4)));
+ openModal(`<h2>🏁 FIM DA CARREIRA</h2><p class="big">O Manager FC completou as 38 rodadas!</p><div class="grid"><div class="card"><b>${position}º</b><br>Colocação</div><div class="card"><b>${pts}</b><br>Pontos</div><div class="card"><b>${s.wins}V ${s.draws}E ${s.losses}D</b><br>Campanha</div><div class="card"><b>${money(s.balance)}</b><br>Saldo final</div></div><h3>📊 Resumo da carreira</h3><p>⚽ ${s.gf} gols marcados • ${s.ga} sofridos • saldo ${s.gf-s.ga}</p><p>❤️ Moral ${s.moral}/100 • 📈 Desempenho ${s.performance}/100 • 🏟️ Torcida ${s.fans}/100 • ⭐ Reputação ${s.reputation}/100</p><p>🔔 ${s.decisions} decisões tomadas • 👥 ${s.squad.length} jogadores no elenco</p><button onclick="restart()">🔄 INICIAR NOVA CARREIRA</button>`);
+ save();render();
+}
+function restart(){sessionStorage.removeItem("managerFCV5");location.reload()}
+function openModal(x){document.getElementById("box").innerHTML=x;document.getElementById("modal").classList.remove("hidden")}
+function closeModal(force=false){if(mandatory&&!force)return;document.getElementById("modal").classList.add("hidden")}
+render();showSquad();
+</script><script>if ("serviceWorker" in navigator) window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js"));</script></body></html>
